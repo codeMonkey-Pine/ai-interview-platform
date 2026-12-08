@@ -10,10 +10,7 @@ import org.redisson.api.stream.StreamMessageId;
 
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
@@ -36,7 +33,7 @@ public abstract class AbstractStreamConsumer<T> {
             1,
             0L,
             TimeUnit.MILLISECONDS,
-            new LinkedBlockingQueue<>(),
+            new LinkedBlockingQueue<>(1),
             r -> {
                 Thread t = new Thread(r, threadName());
                 t.setDaemon(true);
@@ -45,7 +42,10 @@ public abstract class AbstractStreamConsumer<T> {
             new ThreadPoolExecutor.AbortPolicy()
         );
 
-        running.set(true);
+        if (!running.compareAndSet(false,true)){
+            log.warn("消费者已在运行,跳过重复启动");
+            return;
+        }
         executorService.submit(this::startConsumer);
         log.info("{} consumer started: consumerName={}", taskDisplayName(), consumerName);
     }
@@ -89,6 +89,13 @@ public abstract class AbstractStreamConsumer<T> {
                     break;
                 }
                 log.error("Failed to consume message", e);
+                try {
+                    long backoff = 1000 + ThreadLocalRandom.current().nextInt(500);
+                    Thread.sleep(backoff);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
             }
         }
     }
